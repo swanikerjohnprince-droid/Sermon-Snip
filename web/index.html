@@ -1,0 +1,577 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="token" content="{{TOKEN}}">
+<title>Sermon‑Snip</title>
+<link rel="stylesheet" href="app.css">
+<link rel="icon" href="sermon-snip-icon.png" type="image/png">
+</head>
+<body>
+
+  <!-- ============ Top bar ============ -->
+  <div class="top">
+    <div class="brand"><img src="sermon-snip-logo.png" alt="Sermon Snip"></div>
+    <div class="stepper" id="stepper"></div>
+    <div class="top-right">
+      <div class="tools" id="tools"></div>
+      <button class="btn ghost small" data-act="quit" title="Stop the Sermon-Snip server">Quit</button>
+    </div>
+  </div>
+
+  <!-- ============ Banner ============ -->
+  <div class="banner hidden" id="banner">
+    <span id="banner-msg"></span>
+    <button class="btn ghost small" data-act="dismiss">Dismiss</button>
+  </div>
+
+  <!-- ============ Job bar (sticky) ============ -->
+  <div class="jobbar hidden" id="jobbar">
+    <div class="job-text"><div class="spinner"></div><span id="job-msg">Working…</span></div>
+    <div class="bar"><i id="job-bar"></i></div>
+    <button class="btn ghost small" data-act="cancel">Cancel</button>
+  </div>
+
+  <main id="main">
+
+    <!-- ============ Step 1: Source ============ -->
+    <section id="step1">
+      <div class="step-head">
+        <h1>Source</h1>
+        <p>Open a media file or connect to DaVinci Resolve so Sermon‑Snip can listen to the audio and find sermon moments.</p>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span class="dot" id="resolve-dot"></span>
+          <span id="resolve-status">Not set up yet.</span>
+        </div>
+        <div class="row">
+          <button class="btn primary" data-act="install">Install script in Resolve</button>
+          <button class="btn" data-act="connect">Connect to Resolve</button>
+          <button class="btn" data-act="refresh">Refresh timeline</button>
+        </div>
+      </div>
+
+      <div class="card hidden" id="tracks-card">
+        <div class="card-title">
+          <span class="dot" id="source-dot"></span>
+          <span id="source-title">File</span>
+        </div>
+        <p class="muted small" id="listening">Listening to the audio tracks…</p>
+        <div class="chips" id="source-chips"></div>
+        <div class="notice warn hidden" id="source-warn"></div>
+        <div class="grid two">
+          <div>
+            <div class="card-title small">Audio tracks</div>
+            <div id="audio-tracks"></div>
+          </div>
+          <div>
+            <div class="card-title small">Video tracks</div>
+            <div id="video-tracks"></div>
+          </div>
+        </div>
+        <p class="muted small" id="track-hint">Choose at least one audio track.</p>
+      </div>
+
+      <div class="actions">
+        <span class="spacer"></span>
+        <button class="btn primary big" data-act="pick-file">Choose file…</button>
+        <button class="btn primary big" id="to-2" data-act="to-2">Find moments →</button>
+      </div>
+
+      <ol class="how" id="how">
+        <li data-k="install"><b>Install the SermonSnip script</b><span>In Resolve, open Workspace ▸ Scripts ▸ Install, then run it.</span></li>
+        <li data-k="export"><b>Export a timeline</b><span>Run SermonSnip inside Resolve to send the current timeline here.</span></li>
+      </ol>
+    </section>
+
+    <!-- ============ Step 2: Moments ============ -->
+    <section id="step2" class="hidden">
+      <div class="step-head">
+        <h1>Moments</h1>
+        <p>Sermon‑Snip scores every stretch of audio and surfaces the strongest clips.</p>
+      </div>
+
+      <details class="settings" id="analysis-settings" open>
+        <summary>Analysis settings</summary>
+        <div class="form">
+          <div class="form-section">
+            <div class="form-section-title">Offline mode</div>
+            <div class="form-row check-row">
+              <label class="check-line"><input type="checkbox" id="s-offline-mode"><span>Work offline — suppress connection errors and use default models</span></label>
+            </div>
+          </div>
+          <div class="form-section">
+            <div class="form-section-title">Engine</div>
+            <div class="form-row">
+              <div class="form-field">
+                <label>Engine</label>
+                <select id="s-engine">
+                  <option value="whisper">Whisper (built-in)</option>
+                  <option value="autosubs">AutoSubs</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label>Model</label>
+                <select id="s-model"></select>
+              </div>
+              <div class="form-field">
+                <label>Device</label>
+                <select id="s-device">
+                  <option value="auto">Auto</option>
+                  <option value="cuda">CUDA (NVIDIA)</option>
+                  <option value="cpu">CPU</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label>Language</label>
+                <select id="s-language">
+                  <option value="">Auto-detect</option>
+                </select>
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="form-field full">
+                <label>Target moment length</label>
+                <div class="range-row">
+                  <input type="range" id="s-target" min="15" max="180" step="5" value="60">
+                  <span class="val" id="s-target-val">60s</span>
+                </div>
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="form-field full">
+                <label>Vocabulary (comma-separated)</label>
+                <input type="text" id="s-vocab" placeholder="e.g. sermon, gospel, faith">
+              </div>
+            </div>
+          </div>
+
+          <div class="form-section">
+            <div class="form-section-title">Gemini</div>
+            <div class="form-row check-row">
+              <label class="check-line"><input type="radio" id="s-gemini-find" name="find-model" value="gemini"><span>Use Gemini to find moments</span></label>
+              <label class="check-line"><input type="checkbox" id="s-gemini"><span>Use Gemini to re-rank moments</span></label>
+            </div>
+            <div class="form-row">
+              <div class="form-field">
+                <label>Gemini model</label>
+                <select id="g-model"></select>
+              </div>
+              <span class="form-meta" id="g-state"></span>
+              <span class="form-meta" id="g-note"></span>
+            </div>
+            <div class="form-row">
+              <div class="form-field">
+                <label>Gemini weight</label>
+                <div class="range-row">
+                  <input type="range" id="g-weight" min="0" max="100" step="5" value="30">
+                  <span class="val" id="g-weight-val">30%</span>
+                </div>
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="form-field full">
+                <label>Gemini API key</label>
+                <div class="key-inputs">
+                  <input type="password" id="g-key" placeholder="sk-...">
+                  <button class="btn small" data-act="gemini-save">Save</button>
+                  <button class="btn small ghost" data-act="gemini-test">Test</button>
+                  <button class="btn small ghost" data-act="gemini-models">Models</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="form-section">
+            <div class="form-section-title">Nemotron</div>
+            <div class="form-row check-row">
+              <label class="check-line"><input type="radio" id="s-nemotron-find" name="find-model" value="nemotron"><span>Use Nemotron to find moments</span></label>
+              <label class="check-line"><input type="checkbox" id="s-nemotron"><span>Use Nemotron to re-rank moments</span></label>
+            </div>
+            <div class="form-row">
+              <div class="form-field">
+                <label>Nemotron model</label>
+                <div class="model-input">
+                  <input type="text" id="n-model" list="n-model-list">
+                  <datalist id="n-model-list"></datalist>
+                </div>
+              </div>
+              <span class="form-meta" id="n-state"></span>
+              <span class="form-meta" id="n-note"></span>
+            </div>
+            <div class="form-row">
+              <div class="form-field">
+                <label>Nemotron weight</label>
+                <div class="range-row">
+                  <input type="range" id="n-weight" min="0" max="100" step="5" value="30">
+                  <span class="val" id="n-weight-val">30%</span>
+                </div>
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="form-field full">
+                <label>Nemotron API key</label>
+                <div class="key-inputs">
+                  <input type="password" id="n-key" placeholder="sk-...">
+                  <button class="btn small" data-act="nemotron-save">Save</button>
+                  <button class="btn small ghost" data-act="nemotron-test">Test</button>
+                  <button class="btn small ghost" data-act="nemotron-models">Models</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+        </div>
+      </details>
+
+      <div id="analyze-hint" class="muted small"></div>
+
+      <div class="toolbar hidden" id="m-toolbar">
+        <div class="seg" id="m-sort">
+          <button data-sort="score">Overall</button>
+          <button data-sort="message">Message</button>
+          <button data-sort="delivery">Delivery</button>
+          <button data-sort="viral">Viral</button>
+          <button data-sort="time">Time</button>
+        </div>
+        <span class="spacer"></span>
+        <span class="count" id="m-count">0 of 0 selected</span>
+        <button class="btn small" data-act="sel-top">Top 5</button>
+        <button class="btn small" data-act="sel-all">All</button>
+        <button class="btn small" data-act="sel-none">None</button>
+        <button class="btn hidden" data-act="cut" id="btn-cut">Cut in Resolve</button>
+        <button class="btn primary" id="to-3" data-act="to-3">Reframe selected →</button>
+        <button class="btn primary" id="btn-analyze" data-act="analyze">Analyze</button>
+        <button class="btn" id="btn-rerank" data-act="rerank">Re-rank</button>
+      </div>
+
+      <div class="empty hidden" id="m-empty">
+        <div class="ph"><span>No moments yet</span>
+        <button class="btn primary" data-act="analyze">Analyze now</button></div>
+      </div>
+
+      <div class="moments" id="moments"></div>
+
+      <div class="notice hidden" id="cut-note"></div>
+    </section>
+
+    <!-- ============ Step 3: Reframe ============ -->
+    <section id="step3" class="hidden">
+      <div class="step-head">
+        <h1>Reframe</h1>
+        <p>Turn horizontal sermon footage into vertical 9:16 clips for social media. AI tracking keeps the speaker centered in the frame.</p>
+      </div>
+
+      <div class="card inline">
+        <label class="check-line">
+          <input type="checkbox" id="r-smart">
+          <span>Smart reframe (AI subject tracking)</span>
+        </label>
+        <label>Aspect</label>
+        <select id="r-aspect">
+          <option value="9:16">9:16 (vertical)</option>
+          <option value="original">Original framing</option>
+        </select>
+        <label>Preset</label>
+        <select id="r-preset"></select>
+        <label class="check-line">
+          <input type="checkbox" id="r-fast">
+          <span>Fast mode</span>
+        </label>
+        <label>Audio</label>
+        <select id="r-audio">
+          <option value="keep">Keep original</option>
+          <option value="normalize">Normalize loudness</option>
+        </select>
+        <label class="check-line" style="margin-top:8px">
+          <input type="checkbox" id="r-nvenc">
+          <span>NVENC hardware encoding (NVIDIA GPU)</span>
+        </label>
+        <span id="r-tool" class="muted small"></span>
+        <div id="r-text-options" style="margin-top:8px">
+          <label class="toggle-line" style="margin-top:8px"><input type="checkbox" id="r-detect-scripture"><span class="toggle-slider"></span><span>Auto-detect scripture sections</span></label>
+          <span id="r-text-hint" class="muted small"></span>
+          <button id="btn-detect-scripture" class="btn small" style="margin-top:8px">Detect Scripture</button>
+          <span id="r-scripture-status" class="muted small"><span id="r-scripture-spinner" class="spinner hidden"></span><span id="r-scripture-status-text"></span></span>
+
+          <div id="r-nvidia-section" class="hidden" style="margin-top:12px">
+            <div class="form-section">
+              <div class="form-section-title">NVIDIA (Scripture OCR / Image Gen)</div>
+              <div class="form-row">
+                <div class="form-field">
+                  <label>Image model</label>
+                  <div class="model-input">
+                    <input type="text" id="nv-model" list="nv-model-list">
+                    <datalist id="nv-model-list"></datalist>
+                  </div>
+                </div>
+                <span class="form-meta" id="nv-state"></span>
+              </div>
+              <div class="form-row">
+                <div class="form-field full">
+                  <label>NVIDIA API key</label>
+                  <div class="key-inputs">
+                    <input type="password" id="nv-key" placeholder="nvapi-...">
+                    <button class="btn small" data-act="nvidia-save">Save</button>
+                    <button class="btn small ghost" data-act="nvidia-test">Test</button>
+                    <button class="btn small ghost" data-act="nvidia-models">Models</button>
+                  </div>
+                </div>
+              </div>
+              <div class="form-row small">
+                <span>Used for Nemotron OCR v2 (scripture text extraction) and NVIDIA NIM image generation (graphic backgrounds).</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div id="r-scripture-sections" class="hidden" style="margin-top:10px">
+          <h3 style="margin:0 0 8px 0;font-size:14px">Detected Scripture Sections</h3>
+          <select id="r-scripture-select" style="width:100%;padding:6px;margin-bottom:8px"></select>
+          <div id="r-scripture-detail" style="display:none;margin-top:8px">
+            <label>Verse text</label>
+            <input type="text" id="r-scripture-text-edit" placeholder="Verse text">
+            <label style="margin-top:8px">Reference</label>
+            <input type="text" id="r-scripture-ref-edit" placeholder="Reference (e.g. John 3:16)">
+            <span id="r-scripture-badge" class="muted small" style="margin-top:6px;display:inline-block"></span>
+          </div>
+        </div>
+      </div>
+
+      <div id="r-tracking-wrap" class="card inline hidden">
+        <label>Tracking mode</label>
+        <select id="r-tracking">
+          <option value="onnx">AI tracking (D-FINE nano, ONNX)</option>
+          <option value="builtin">Built-in motion tracking</option>
+        </select>
+        <span class="ai" id="r-note">AI tracking runs locally via ONNX Runtime; the D-FINE nano model (~15 MB) downloads on first use.</span>
+      </div>
+
+      <div class="notice hidden" id="dfine-notice"></div>
+
+      <div style="display:flex;gap:10px;align-items:center;margin-top:10px">
+        <span id="vgpu-chip" class="chip"></span>
+        <span id="vgpu-note" class="notice hidden"><span id="vgpu-text"></span></span>
+        <button id="btn-vgpu" class="btn small" data-act="gpu-check">Check GPU</button>
+      </div>
+
+      <div class="actions">
+        <span class="spacer"></span>
+        <button class="btn primary big" id="btn-reframe" data-act="reframe">Reframe selected →</button>
+        <button class="btn" id="to-4" data-act="to-4">Go to Captions →</button>
+      </div>
+
+      <div class="reframes" id="reframes"></div>
+      <div class="empty hidden" id="r-empty">
+        <div class="ph"><span>Select moments and reframe them.</span></div>
+      </div>
+      <!-- ============ Scripture Overlay Preview ============ -->
+      <div id="r-scripture-overlay-preview" class="hidden" style="margin-top:26px">
+        <div class="step-head" style="margin-bottom:12px">
+          <h2 style="margin:0;font-size:18px">Scripture Overlay Preview</h2>
+          <p style="margin:0;color:var(--text-secondary);font-size:13px">Video with scripture text burned in</p>
+        </div>
+        <div class="cp-box" id="r-scripture-overlay-video"></div>
+        <div class="row" style="margin-top:10px">
+          <button class="btn small" id="btn-play-overlay">&gt; Play overlay</button>
+          <span class="muted small" id="r-scripture-overlay-info"></span>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ Step 4: Captions ============ -->
+    <section id="step4" class="hidden">
+      <div class="step-head">
+        <h1>Captions</h1>
+        <p>Add captions to your vertical clips. Choose an AutoSubs preset, style the text, and preview how it will look before exporting.</p>
+      </div>
+
+      <div class="card inline">
+        <div class="form-section">
+          <div class="form-section-title">Presets</div>
+          <div class="form-row" id="p-filter">
+            <button data-f="all">All</button>
+            <button data-f="builtin">Built-in</button>
+            <button data-f="autosubs">AutoSubs</button>
+            <button data-f="autosubs-user">Yours</button>
+          </div>
+          <div class="form-row" style="align-items:center;margin-top:0">
+            <div id="p-info" class="muted small" style="flex:1"></div>
+            <button class="btn small ghost" data-act="import-presets" title="Point Sermon-Snip at your autosubs-presets.json">Find my presets file…</button>
+          </div>
+        </div>
+        <div id="presets" class="presets-grid"></div>
+      </div>
+
+      <div class="card inline">
+        <div class="form-section">
+          <div class="form-section-title">Text style</div>
+          <div class="form-row">
+            <div class="form-field">
+              <label>Density (words per line)</label>
+              <div id="c-density" class="seg">
+                <button data-d="single" title="1 word per line">Tight</button>
+                <button data-d="less" title="2 words per line">Snug</button>
+                <button data-d="standard" title="3 words per line">Normal</button>
+                <button data-d="more" title="5 words per line">Loose</button>
+                <button data-d="custom">Custom</button>
+              </div>
+            </div>
+            <div class="form-field hidden" id="c-custom">
+              <label>Custom layout</label>
+              <div class="form-row" style="margin-top:0;gap:10px;align-items:center">
+                <div id="c-lines" class="seg">
+                  <button data-l="1">1 line</button>
+                  <button data-l="2">2 lines</button>
+                  <button data-l="3">3 lines</button>
+                </div>
+                <input type="number" id="c-words" min="1" max="8" value="3" style="width:78px" title="Words per line (custom density)">
+                <input type="number" id="c-chars" min="0" max="80" value="0" style="width:78px" title="Max characters per line (0 = no limit)">
+              </div>
+            </div>
+            <div class="form-field">
+              <label>Case</label>
+              <select id="c-case">
+                <option value="none">As spoken</option>
+                <option value="lowercase">lowercase</option>
+                <option value="uppercase">UPPERCASE</option>
+                <option value="titlecase">Title Case</option>
+              </select>
+            </div>
+            <div class="form-field">
+              <label>Highlight color</label>
+              <div class="form-row" style="margin-top:0;gap:8px;align-items:center">
+                <input type="color" id="c-color" value="#FFD600">
+                <button class="btn small ghost" data-act="color-reset" title="Use the selected preset's own highlight color">Reset</button>
+              </div>
+            </div>
+            <div class="form-field">
+              <label>Size</label>
+              <div class="range-row">
+                <input type="range" id="c-size" min="50" max="200" step="5" value="100">
+                <span class="val" id="c-size-val">100%</span>
+              </div>
+            </div>
+            <div class="form-field">
+              <label>&nbsp;</label>
+              <label class="check-line"><input type="checkbox" id="c-punct"><span>Remove punctuation</span></label>
+              <label class="check-line"><input type="checkbox" id="c-burn" checked><span>Burn captions into the video</span></label>
+            </div>
+          </div>
+        </div>
+        <div id="e-note" class="notice muted small"></div>
+        <div class="form-row">
+          <div class="form-field">
+            <label>Source</label>
+            <select id="c-source">
+              <option value="builtin">Sermon-Snip transcript</option>
+              <option value="autosubs">AutoSubs</option>
+              <option value="none">No captions</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <div class="card inline">
+        <div class="card-title">Clip preview</div>
+        <div class="form-row">
+          <div class="form-field">
+            <label>Clip</label>
+            <select id="cp-clip"></select>
+          </div>
+        </div>
+        <div id="cp-box" class="cp-box"></div>
+        <div id="cp-note" class="muted small"></div>
+      </div>
+
+      <div class="form-row" style="align-items:center">
+        <div id="cap-test-out" class="notice hidden" style="flex:1;margin:0"></div>
+        <button class="btn small ghost" data-act="cap-test">Test caption rendering</button>
+      </div>
+
+      <div class="actions">
+        <span class="spacer"></span>
+        <button class="btn" data-act="to-3">← Back to Reframe</button>
+        <button class="btn" id="btn-captions" data-act="captions">Generate captions</button>
+        <button class="btn" id="btn-cap-preview" data-act="cap-preview">Preview captions</button>
+        <button class="btn primary" id="to-5" data-act="to-5">Go to Export →</button>
+      </div>
+    </section>
+
+    <!-- ============ Step 5: Export ============ -->
+    <section id="step5" class="hidden">
+      <div class="step-head">
+        <h1>Export</h1>
+        <p>Render your selected moments into vertical 9:16 clips with optional burned-in captions.</p>
+      </div>
+
+      <div class="card inline">
+        <div class="form-section">
+          <div class="form-section-title">Settings</div>
+          <div class="form-row">
+            <div class="form-field">
+              <label>Quality</label>
+              <select id="e-quality">
+                <option value="1080">1080×1920</option>
+                <option value="720">720×1280</option>
+              </select>
+            </div>
+            <div class="form-field">
+              <label>Encoding</label>
+              <select id="e-nvenc">
+                <option value="auto">Auto (NVENC if available)</option>
+                <option value="on">NVENC (NVIDIA GPU)</option>
+                <option value="off">Software (CPU)</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-field full">
+              <label class="check-line">
+                <input type="checkbox" id="e-srt"><span>Sidecar .srt captions file</span>
+              </label>
+            </div>
+            <div class="form-field full">
+              <label class="check-line">
+                <input type="checkbox" id="e-ass"><span>Sidecar .ass captions file</span>
+              </label>
+            </div>
+          </div>
+        </div>
+        <div id="q-note" class="notice muted small hidden"></div>
+        <div class="form-row" style="align-items:center">
+          <div id="export-path" class="muted small" style="flex:1;word-break:break-all"></div>
+          <button class="btn small" data-act="pick-folder">Choose folder…</button>
+          <button class="btn small ghost" data-act="open-folder">Open folder</button>
+        </div>
+        <div class="muted small" id="import-note"></div>
+      </div>
+
+      <div class="card inline">
+        <div class="card-title">Finished clips</div>
+        <div id="f-empty" class="ph hidden"><span>No exported clips yet.</span></div>
+        <div id="finals" class="finals-list"></div>
+      </div>
+
+      <div class="actions">
+        <span class="spacer"></span>
+        <button class="btn" data-act="to-4">← Back to Captions</button>
+        <button class="btn" id="btn-export" data-act="export">Export selected</button>
+        <button class="btn" id="btn-exportall" data-act="export-all">Export all →</button>
+        <button class="btn" id="btn-import" data-act="import">Import into Resolve</button>
+      </div>
+    </section>
+
+    </main>
+  <dialog id="modal">
+    <h2 id="modal-title"></h2>
+    <pre id="modal-body"></pre>
+    <div id="modal-actions"></div>
+  </dialog>
+  <div id="toasts"></div>
+  <script src="onnx-tracker.js"></script>
+  <script src="app.js"></script>
+  </body>
+</html>
