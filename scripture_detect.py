@@ -258,6 +258,24 @@ def probe_duration(path):
         return 0.0
 
 
+def probe_fps(path):
+    """Return the video's average frame rate, or 30.0 if it can't be read."""
+    try:
+        proc = subprocess.run(
+            [FFPROBE, "-v", "error", "-select_streams", "v:0",
+             "-show_entries", "stream=r_frame_rate",
+             "-of", "default=noprint_wrappers=1:nokey=1", str(path)],
+            capture_output=True, text=True, check=True, creationflags=NO_WINDOW)
+        val = proc.stdout.strip() or "30/1"
+        if "/" in val:
+            num, den = val.split("/", 1)
+            den = float(den) if den else 1.0
+            return float(num) / den if den else 30.0
+        return float(val) or 30.0
+    except Exception:
+        return 30.0
+
+
 def sample_frames_gray(video_path, fps=_SAMPLE_FPS, width=_SAMPLE_W, height=_SAMPLE_H,
                        cancel=None, progress=None, start=0.0, duration=None):
     """Decode video to grayscale frames at ``fps`` fps via FFmpeg rawvideo.
@@ -472,6 +490,18 @@ def detect_scripture_sections(video_path, work_dir=None, sample_fps=_SAMPLE_FPS,
             "frames": sec["frames"],
         })
 
+    # Sharpen the coarse discovery edges to frame accuracy so the overlay
+    # graphics switch exactly on the frame the slide appears/disappears.
+    # (Still source-absolute here; clip-relative conversion happens later.)
+    try:
+        records = refine_section_boundaries(video_path, records, cancel=cancel,
+                                            text_threshold=text_threshold,
+                                            boundary_threshold=boundary_threshold)
+    except Cancelled:
+        raise
+    except Exception:
+        pass  # refinement is best-effort; keep the coarse boundaries
+
     # Enrich with Nemotron-3-Nano-Omni when a key is configured.
     if ocr_key and records:
         try:
@@ -484,6 +514,74 @@ def detect_scripture_sections(video_path, work_dir=None, sample_fps=_SAMPLE_FPS,
                 r.setdefault("ocr_error", str(exc))
 
     return records
+
+
+def refine_section_boundaries(video_path, records, cancel=None, pad=1.5,
+                              text_threshold=0.18, boundary_threshold=6.0,
+                              width=_SAMPLE_W, height=_SAMPLE_H):
+    """Sharpen coarse section edges to frame accuracy.
+
+    Discovery samples at a low fps, so each edge is only known to within
+    1/sample_fps.  For every section edge this rescans a small window around
+    the coarse edge at the video's own frame rate and moves the edge to the
+    first (start) / last (end) frame that is still text-like and not a scene
+    cut, so overlay graphics switch on exactly the frame the slide
+    appears/disappears.  Coarse values are kept when no text frame is found
+    in a window, and refined sections never overlap or collapse.
+    """
+    if not records:
+        return records
+    fps = min(60.0, max(24.0, probe_fps(video_path)))
+    frame_dur = 1.0 / fps
+    video_path = str(video_path)
+
+    def _scan_text_times(lo, hi):
+        lo = max(0.0, lo)
+        if hi <= lo:
+            return []
+        # Start decoding a couple of frames early so the first in-window frame
+        # has a real previous frame to diff against — otherwise it would pass
+        # the diff test with diff=0 and could stick the edge too far out.
+        # (The coarse edge can sit up to ~1/sample_fps + 1/sample_fps past the
+        # true edge, because the first text frame after a cut is itself
+        # diff-excluded in the coarse pass — hence pad >= ~1.34s.)
+        scan_lo = max(0.0, lo - 2 * frame_dur)
+        ts = []
+        prev_gray = None
+        for t, gray in sample_frames_gray(video_path, fps=fps, width=width,
+                                          height=height, cancel=cancel,
+                                          start=scan_lo, duration=hi - scan_lo):
+            score = _text_score(gray)
+            diff = 0.0 if prev_gray is None else float(
+                np.abs(np.subtract(gray, prev_gray, dtype=np.int16)).mean())
+            if lo <= t <= hi and score >= text_threshold and diff <= boundary_threshold:
+                ts.append(t)
+            prev_gray = gray
+        return ts
+
+    recs = [dict(r) for r in records]
+    # Pass 1: refine starts left-to-right, clamped after the previous end.
+    prev_end = 0.0
+    for r in recs:
+        s0 = float(r.get("start_seconds", 0.0))
+        ts = _scan_text_times(s0 - pad, s0 + pad)
+        new_s0 = min(ts) if ts else s0
+        new_s0 = max(new_s0, prev_end + frame_dur)
+        r["start_seconds"] = round(new_s0, 3)
+        prev_end = float(r.get("end_seconds", s0))
+    # Pass 2: refine ends left-to-right, clamped before the next start.
+    for i, r in enumerate(recs):
+        s0 = float(r["start_seconds"])
+        s1 = float(r.get("end_seconds", s0))
+        ts = _scan_text_times(s1 - pad, s1 + pad)
+        new_s1 = max(ts) if ts else s1
+        nxt = float(recs[i + 1]["start_seconds"]) if i + 1 < len(recs) else None
+        if nxt is not None:
+            new_s1 = min(new_s1, nxt - frame_dur)
+        new_s1 = max(new_s1, s0 + frame_dur)   # never collapse to nothing
+        r["end_seconds"] = round(new_s1, 3)
+        r["duration"] = round(new_s1 - s0, 3)
+    return recs
 
 
 # --- vertical graphic generation -------------------------------------------

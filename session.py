@@ -1028,6 +1028,15 @@ class Session:
         if not reframed.is_file():
             raise WorkflowError(f"Reframed video not found for moment {m['id']}.")
 
+        # Graphics must be rendered at the reframed video's own size — rendering
+        # them at a fixed 1080x1920 and overlaying unscaled crops them at (0,0),
+        # so the text runs off the right edge of a 9:16 reframe.
+        rinfo = probe_video(reframed)
+        rw = int(m["reframe"].get("width") or rinfo.get("width") or 1080)
+        rh = int(m["reframe"].get("height") or rinfo.get("height") or 1920)
+        rw -= rw % 2   # yuv420p encoding needs even dimensions; the scale filter
+        rh -= rh % 2   # below still guarantees an exact fit to the video
+
         # Prefer the sections detected/verified in step 3 — they carry clip-relative
         # times (matching the reframed video) and OCR'd verse text for the graphics.
         # Otherwise detect now: scan only the source ranges that cover this reframed
@@ -1069,6 +1078,7 @@ class Session:
                 scripture_detect.render_vertical_graphic(
                     text=text, reference=reference, out_path=str(graphic),
                     duration=duration,
+                    width=rw, height=rh,
                     bg_image=bg_image,
                     bg_source=sec.get("source_file") or str(src),
                     bg_start=float(sec.get("source_start_seconds",
@@ -1116,8 +1126,11 @@ class Session:
             next_label = f"v{i+1}" if i < len(graphic_pairs) - 1 else "v_out"
             s0 = float(sec.get("start_seconds", 0.0))
             s1 = float(sec.get("end_seconds", s0 + 5.0))
+            # Scale each graphic to the reframed video's size so it covers the
+            # frame exactly no matter what it was rendered at.
+            filter_parts.append(f"[{i+1}:v]scale={rw}:{rh},setsar=1[g{i}]")
             filter_parts.append(
-                f"[{input_label}][{i+1}:v]overlay=enable='between(t,{s0:.3f},{s1:.3f})':format=auto[{next_label}]")
+                f"[{input_label}][g{i}]overlay=enable='between(t,{s0:.3f},{s1:.3f})':format=auto[{next_label}]")
             input_label = next_label
 
         nv = self._use_nvenc()
