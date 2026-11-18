@@ -179,7 +179,7 @@ class Session:
                 with self.lock:
                     self.gpu.update({"recover": {"message": str(exc), "diagnosis": exc.diagnosis}})
                 self._end("error", error="NVIDIA GPU transcription could not start. See the GPU report.")
-            except (WorkflowError, ToolError, rm.MapError, gemini_rank.GeminiError) as exc:
+            except (WorkflowError, ToolError, rm.MapError, gemini_rank.GeminiError, nemotron_rank.NemotronError) as exc:
                 self._end("error", error=str(exc))
             except Exception as exc:                                    # never let a worker die silently
                 self._end("error", error=f"{type(exc).__name__}: {exc}\n{traceback.format_exc()[-900:]}")
@@ -275,6 +275,10 @@ class Session:
         s["gemini_find"] = bool(s["gemini_find"])
         s["nemotron"] = bool(s["nemotron"])
         s["nemotron_find"] = bool(s["nemotron_find"])
+        if s["gemini_find"] and s["nemotron_find"]:
+            raise WorkflowError("Choose either Gemini or Nemotron to find moments, not both.")
+        if s["gemini"] and s["nemotron"]:
+            raise WorkflowError("Choose either Gemini or Nemotron to re-rank moments, not both.")
         if s["engine"] == "autosubs" and not self.tools.get("autosubs"):
             raise WorkflowError("AutoSubs was not found. Install it, or use 'Locate tools', or pick the Whisper engine.")
         if s["gemini_find"] and not gemini_rank.get_key(self.config):

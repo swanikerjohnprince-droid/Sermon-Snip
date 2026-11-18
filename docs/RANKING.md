@@ -19,3 +19,12 @@ That is the part people actually experience as "good clip / bad clip".
 **Evidence level:** the integration is tested against a mock of Google's API (request shape, structured JSON output, key as a header, error handling, id validation,
 score clamping). It has **not** been run against the live API or compared with human judgement on real sermons. Judge it on your own sermons: run once with it off and once on, and
 see which top five you would post. The default model alias is `gemini-flash-latest` (editable); Google renames models often.
+
+## Alternative: Nemotron (NVIDIA NIM)
+
+Step 2 also offers **Nemotron** as a drop-in replacement for Gemini, backed by NVIDIA's NIM API
+(`https://integrate.api.nvidia.com/v1/chat/completions`, OpenAI-compatible chat completions, Bearer auth) instead of Google's.
+Same two modes — "find moments" scans the full transcript and returns timestamps; "re-rank" scores the local shortlist — same blending
+(`trust × AI + (1 − trust) × local`), same prompt shape. Key comes from `NEMOTRON_API_KEY` or the Step 2 field (stored locally).
+Default model `nvidia/nemotron-4-340b-instruct` (editable; the Models button lists what your key can use).
+Gemini and Nemotron are mutually exclusive for each mode — pick one per role in Step 2; `session.analyze()` rejects both-at-once.
