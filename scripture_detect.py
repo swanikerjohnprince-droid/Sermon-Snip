@@ -119,7 +119,12 @@ def ocr_image(image_path, key, model=_OCR_MODEL, timeout=45):
             {
                 "role": "user",
                 "content": [
-                    {"type": "text", "text": "Extract the scripture verse text and Bible reference from this image. Return only the verse text and reference (e.g. 'For God so loved the world... John 3:16'). If there is no scripture text visible, reply with exactly 'NO TEXT'."},
+                    {"type": "text", "text": ("You read scripture slides from sermon videos. Extract the scripture shown in this image. "
+                                              "Reply with ONLY a JSON object (no markdown fences, no explanation): "
+                                              "{\"verse\": \"the verse text exactly as shown on the slide\", "
+                                              "\"reference\": \"the Bible reference shown, e.g. \\\"John 3:16\\\", or \\\"\\\" if none\"}. "
+                                              "Do not include the reference inside the verse text. "
+                                              "If there is no scripture text visible, reply with exactly NO TEXT.")},
                     {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}}
                 ]
             }
@@ -141,6 +146,48 @@ def ocr_image(image_path, key, model=_OCR_MODEL, timeout=45):
     if text.strip() == "NO TEXT":
         return ""
     return text.strip()
+
+
+def _strip_ref(verse, ref):
+    """Remove a reference span (plus adjacent separators) from verse text, so
+    the reference is not duplicated inside the verse on the overlay graphic."""
+    if not ref or ref not in verse:
+        return verse.strip()
+    out = re.sub(r"\s*[-–—:]?\s*" + re.escape(ref) + r"\s*[-–—:]?\s*", " ", verse, count=1)
+    return out.strip()
+
+
+def parse_verse_response(raw):
+    """Split a raw OCR model reply into (verse, reference).
+
+    The prompt asks for strict JSON, but replies are parsed leniently: code
+    fences are stripped and the first {...} block is parsed with known key
+    aliases.  If that fails, fall back to a heuristic split that pulls a
+    reference-like span out of the free text.
+    """
+    raw = (raw or "").strip()
+    if not raw or raw.upper() == "NO TEXT":
+        return "", ""
+    s = raw
+    if s.startswith("```"):
+        s = re.sub(r"^```[A-Za-z0-9_-]*\s*", "", s)
+        s = re.sub(r"\s*```$", "", s).strip()
+    m = re.search(r"\{.*\}", s, re.DOTALL)
+    if m:
+        try:
+            d = json.loads(m.group(0))
+        except ValueError:
+            d = None
+        if isinstance(d, dict):
+            verse = str(d.get("verse") or d.get("text") or "").strip()
+            ref = str(d.get("reference") or d.get("ref") or "").strip()
+            if verse or ref:
+                return _strip_ref(verse, ref), ref
+    ref = _guess_reference(raw)
+    verse = _strip_ref(raw, ref)
+    # drop a leftover JSON fragment from a malformed reply
+    verse = re.sub(r"^\s*\{.*?\}\s*", "", verse, flags=re.DOTALL).strip()
+    return verse, ref
 
 
 def ocr_extract_frame(video_path, timestamp, out_path, cancel=None, width=None):
@@ -190,11 +237,12 @@ def ocr_enrich_sections(video_path, sections, key, work_dir=None, cancel=None, p
         mid = (sec["start_seconds"] + sec["end_seconds"]) / 2.0
         frame = work / f"ocr_{i}_{sec['start_seconds']:.1f}_{sec['end_seconds']:.1f}.png"
         try:
-            ocr_extract_frame(video_path, mid, frame, cancel=cancel, width=960)
-            text = ocr_image(frame, key, timeout=timeout)
-            if text.strip():
-                sec["text"] = text.strip()
-                sec["reference"] = _guess_reference(text.strip())
+            ocr_extract_frame(video_path, mid, frame, cancel=cancel, width=1280)
+            raw = ocr_image(frame, key, timeout=timeout)
+            verse, ref = parse_verse_response(raw)
+            if verse or ref:
+                sec["text"] = verse
+                sec["reference"] = ref or _guess_reference(verse)
                 sec["needs_review"] = False
                 sec["confidence"] = round(min(1.0, sec.get("confidence", 0.5) + 0.3), 2)
         except Cancelled:
