@@ -1,0 +1,10 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "sermon-snip",
+      "url": "http://127.0.0.1:8791",
+      "port": 8791
+    }
+  ]
+}
