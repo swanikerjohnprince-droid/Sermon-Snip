@@ -10,6 +10,7 @@ else the bundled Poppins, OFL-licensed) is copied beside the subtitle file and h
 """
 import glob
 import json
+import math
 import os
 import re
 import shutil
@@ -110,6 +111,91 @@ def find_font(family, bold=False, index=None):
     return {"family": "Poppins", "bold": False, "path": fallback, "found": False}
 
 
+# ---------------------------------------------------------------- easing curves
+# Entrance/exit animations are emitted as a chain of ASS \t transforms sampled along one of
+# these curves. libass itself only offers a power "accel" on \t, so chaining \t steps plays back
+# the exact curve (overshoot, elastic, bounce…). Standard choices for text: ease-out for
+# entrances (fast start, gentle settle) over ~150–300 ms; linear for plain fades; back/elastic/
+# bounce only for playful emphasis.
+
+def _ease_out_cubic(t):
+    return 1 - (1 - t) ** 3
+
+
+def _ease_in_out_cubic(t):
+    return 4 * t * t * (3 - 2 * t) if t < 0.5 else 1 - ((-2 * t + 2) ** 3) / 2
+
+
+def _back_out(t):                                   # overshoots past 1, then settles
+    c1, c3 = 1.70158, 2.70158
+    return 1 + c3 * (t - 1) ** 3 + c1 * (t - 1) ** 2
+
+
+def _elastic_out(t):                                # oscillates, then settles
+    if t <= 0 or t >= 1:
+        return t
+    return 2 ** (-10 * t) * math.sin((t * 10 - 0.75) * (2 * math.pi / 3)) + 1
+
+
+def _bounce_out(t):                                 # bounces off the floor
+    n, d = 7.5625, 2.75
+    if t < 1 / d:
+        return n * t * t
+    if t < 2 / d:
+        return n * (t - 1.5 / d) ** 2 + 0.75
+    if t < 2.5 / d:
+        return n * (t - 2.25 / d) ** 2 + 0.9375
+    return n * (t - 2.625 / d) ** 2 + 0.984375
+
+
+EASINGS = {                                          # id -> (label, progress fn t in [0,1] -> eased progress)
+    "linear": ("Linear", lambda t: t),
+    "ease_out": ("Ease out", _ease_out_cubic),
+    "ease_in_out": ("Ease in-out", _ease_in_out_cubic),
+    "back_out": ("Back (overshoot)", _back_out),
+    "elastic_out": ("Elastic", _elastic_out),
+    "bounce_out": ("Bounce", _bounce_out),
+}
+EASING_IDS = list(EASINGS)
+
+
+def easing_fn(name):
+    return EASINGS.get(name, EASINGS["ease_out"])[1]
+
+
+def _ease_chain(total_ms, ease, tag, offset_ms=0.0, steps=8, base=False):
+    """Chained ASS \t transforms that sample `ease` over `total_ms` (ms, relative to the event start).
+
+    `tag(p)` maps eased progress p in [0,1] to override tags. With base=True the p=0 state is also
+    emitted as a static tag (entrance: the event starts at tag(0)); otherwise the event keeps its
+    normal state until offset_ms and only the steps are emitted (exit animations). libass applies
+    \t tags in order, so each step interpolates from the previous step's value — a piecewise-linear
+    playback of the easing curve.
+    """
+    if total_ms <= 0:
+        return ""
+    out = [tag(0.0)] if base else []
+    for i in range(1, steps + 1):
+        t0 = round(offset_ms + (i - 1) * total_ms / steps)
+        t1 = round(offset_ms + i * total_ms / steps)
+        if t1 > t0:
+            out.append(f"\\t({t0},{t1},{tag(ease(i / steps))})")
+    return "".join(out)
+
+
+def anim_kind(style):
+    """Effective entrance animation: the explicit `anim` if set, else the preset's pop/fade/slide flags."""
+    if style.anim in ("none", "pop", "fade", "slide"):
+        return style.anim
+    if style.pop_in:
+        return "pop"
+    if style.fade:
+        return "fade"
+    if style.slide_up:
+        return "slide"
+    return "none"
+
+
 # ---------------------------------------------------------------- style model
 
 @dataclass
@@ -138,6 +224,8 @@ class CaptionStyle:
     slide_up: bool = False
     anim_len: float = 0.2
     reveal: str = "all"                        # all | progressive (words appear as spoken)
+    anim: str = ""                             # "" = take from the preset's pop/fade/slide flags | none | pop | fade | slide
+    easing: str = "ease_out"                   # key of EASINGS — the curve the entrance/exit animations follow
 
     def to_dict(self):
         return asdict(self)
