@@ -21,6 +21,11 @@
     <div class="top-right">
       <div class="tools" id="tools"></div>
       <button class="btn ghost small" data-act="quit" title="Stop the Sermon-Snip server">Quit</button>
+      <div class="win-controls" id="win-controls">
+        <button class="win-btn" data-act="win-min" title="Minimize" aria-label="Minimize"><svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M0.5 5h9" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg></button>
+        <button class="win-btn" data-act="win-max" id="win-max" title="Maximize" aria-label="Maximize"><svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><rect x="0.8" y="0.8" width="8.4" height="8.4" fill="none" stroke="currentColor" stroke-width="1.2"/></svg></button>
+        <button class="win-btn win-close" data-act="win-close" title="Close" aria-label="Close"><svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M1 1l8 8M9 1l-8 8" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg></button>
+      </div>
     </div>
   </div>
 
@@ -574,6 +579,7 @@
     <pre id="modal-body"></pre>
     <div id="modal-actions"></div>
   </dialog>
+  <div id="scrollbar" aria-hidden="true"><div id="scrollbar-thumb"></div></div>
   <div id="toasts"></div>
   <script src="onnx-tracker.js"></script>
   <script src="app.js"></script>

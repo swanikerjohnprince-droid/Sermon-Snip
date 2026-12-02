@@ -3,8 +3,8 @@ import argparse
 import threading
 import time
 
-import native
 import server
+import shell
 
 
 def main(argv=None):
@@ -19,7 +19,9 @@ def main(argv=None):
     print(f"Sermon-Snip is running at {url}")
     print("Use the Quit button in the app (or press Ctrl+C here) to stop it.")
     if not args.no_browser:
-        native.open_app_window(url)
+        # Frameless WebView2 window when available (blocks in the GUI loop and sets
+        # stop when it closes); otherwise falls back to the Edge/Chrome app window.
+        shell.open(url, app, stop)
     try:
         while not stop.is_set():
             time.sleep(0.5)

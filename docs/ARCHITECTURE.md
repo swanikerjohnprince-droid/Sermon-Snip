@@ -104,7 +104,11 @@ and burns it with `ass=` + `setsar=1` (square pixels). Without AutoSubs the buil
 2. Whether Resolve Free's **Python** scripting can write the hand-off files (see above). Direct mode needs Studio.
 3. Real verthor / AutoSubs output (fakes implement the verified CLI contract). verthor output with non-square pixels
    is normalised by the caption burn-in.
-4. Edge/Chrome "app mode" window launching on Windows (falls back to your default browser).
+4. ~~Edge/Chrome "app mode" window launching on Windows~~ **superseded by `shell.py`**: the UI now opens in a
+   frameless Microsoft Edge WebView2 window (pywebview `edgechromium` backend) with a custom HTML title bar,
+   native edge/corner resize, Win11 snapping and minimize/maximize/restore (driven by a Win32 `WndProc` hook and
+   the `/api/window/*` routes). If pywebview or the WebView2 runtime is missing it falls back to the old
+   Edge/Chrome `--app` window (`native.open_app_window`), and the title-bar buttons hide themselves (`body.wv2`).
 
 
 ## v0.7 additions

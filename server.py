@@ -35,6 +35,14 @@ class App:
         self.pick_folder = pick_folder or native.pick_folder
         self.open_folder = open_folder or native.open_folder
         self.port = None
+        # Desktop-shell hooks, set by shell.py when the WebView2 window is running
+        # (None in the browser fallback, so the window routes answer "no window").
+        self.window = None
+        self.win_minimize = None
+        self.win_toggle_maximize = None
+        self.close_window = None
+        self.frame_hook = None
+        self.window_info = lambda: {"shell": "browser", "maximized": False}
 
     def quit(self):
         if self.on_quit:
@@ -237,6 +245,29 @@ def make_routes(app):
     def scripture_overlay(body):
         return _json_ok(**s.detect_and_overlay_scripture(body.get("ids", [])))
 
+    def _win(name):
+        def h(_):
+            fn = getattr(app, name, None)
+            if fn is None:
+                return {"ok": False, "error": "not a native window"}
+            try:
+                fn()
+                return _json_ok()
+            except Exception as exc:
+                return {"ok": False, "error": str(exc)}
+        return h
+
+    def window_close(_):
+        app.quit()  # reply first, then stop the server
+        if app.close_window:
+            threading.Timer(0.35, app.close_window).start()  # close the window after the reply
+        return _json_ok()
+
+    def window_frame(body):
+        if app.frame_hook:
+            app.frame_hook(body.get("drag_h") or 44, body.get("keep") or [], body.get("sb_w"))
+        return _json_ok()
+
     return {
         "/api/source/file": source_file, "/api/resolve/refresh": refresh, "/api/resolve/connect": connect,
         "/api/resolve/install": install, "/api/tracks": tracks, "/api/analyze": analyze, "/api/rerank": rerank,
@@ -256,6 +287,8 @@ def make_routes(app):
         "/api/models/dfine/status": dfine_status, "/api/models/dfine/download": dfine_download,
         "/api/scripture/detect": scripture_detect, "/api/scripture/save": scripture_save,
         "/api/scripture/overlay": scripture_overlay,
+        "/api/window/minimize": _win("win_minimize"), "/api/window/toggle_maximize": _win("win_toggle_maximize"),
+        "/api/window/close": window_close, "/api/window/frame": window_frame,
     }
 
 
@@ -317,7 +350,10 @@ def make_handler(app):
             if not self._token_ok(query):
                 return self._json(401, {"error": "missing or wrong token"})
             if path == "/api/state":
-                return self._json(200, app.session.state())
+                data = app.session.state()
+                if app.window_info:
+                    data["win"] = app.window_info()
+                return self._json(200, data)
             if path == "/api/scripture/sections":
                 return self._json(200, scripture_sections_get(query))
             if path == "/models/dfine-nano.onnx":

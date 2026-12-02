@@ -1077,7 +1077,8 @@ class Session:
             text = sec.get("text", "") or ""
             reference = sec.get("reference", "") or ""
             if not text and not reference:
-                text = "Scripture"  # placeholder so the graphic still renders
+                # No OCR text for this segment — overlay nothing there.
+                return None
             try:
                 scripture_detect.render_vertical_graphic(
                     text=text, reference=reference, out_path=str(graphic),

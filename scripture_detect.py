@@ -518,11 +518,18 @@ def detect_scripture_sections(video_path, work_dir=None, sample_fps=_SAMPLE_FPS,
         else:
             merged.append(dict(sec))
 
-    # Build section records, dropping short sections.
+    # Build section records, dropping short sections.  Sections that touch a
+    # scan-window edge are kept even when short: the window may start/end
+    # mid-slide (e.g. a clip whose first seconds are already showing the
+    # slide), and refinement below extends them back to the true slide edges.
+    first_t = analyzed[0]["t"]
+    last_t = analyzed[-1]["t"]
+    edge_eps = 1.0 / sample_fps
     records = []
     for sec in merged:
         dur = sec["end"] - sec["start"]
-        if dur < min_section:
+        at_edge = sec["start"] <= first_t + edge_eps or sec["end"] >= last_t - edge_eps
+        if dur < min_section and not at_edge:
             continue
         avg_score = sum(sec["scores"]) / len(sec["scores"]) if sec["scores"] else 0.0
         confidence = min(1.0, avg_score / max(text_threshold, 1e-6))
@@ -549,6 +556,10 @@ def detect_scripture_sections(video_path, work_dir=None, sample_fps=_SAMPLE_FPS,
         raise
     except Exception:
         pass  # refinement is best-effort; keep the coarse boundaries
+
+    # Drop short sections only now, measured on the refined (frame-accurate)
+    # edges — a coarse run can look short when the scan window starts mid-slide.
+    records = [r for r in records if float(r["end_seconds"]) - float(r["start_seconds"]) >= min_section]
 
     # Enrich with Nemotron-3-Nano-Omni when a key is configured.
     if ocr_key and records:

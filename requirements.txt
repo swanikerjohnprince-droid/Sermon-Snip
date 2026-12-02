@@ -3,3 +3,14 @@
 faster-whisper>=1.2.1,<1.3
 ctranslate2==4.8.3
 numpy>=1.26
+
+# Desktop shell: frameless Microsoft Edge WebView2 window (pywebview's edgechromium
+# backend). On Windows this also pulls in pythonnet, which needs a .NET runtime.
+# If it (or the WebView2 runtime) is missing, the app falls back to an Edge/Chrome
+# --app window, so it is safe to install unconditionally.
+pywebview>=6
+
+# Optional: powers the built-in subject-detection reframer (D-FINE nano ONNX,
+# server-side subject lock + cut-aware tracking in reframe.py). Without it the
+# reframer still works, falling back to motion-only tracking.
+onnxruntime>=1.17

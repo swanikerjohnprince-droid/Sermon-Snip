@@ -28,6 +28,56 @@ async function api(path, body) {
   } catch (e) { toast("Lost contact with Sermon-Snip.", "bad"); return { ok: false }; }
 }
 
+// ------------------------------------------------------------------ window shell (frameless WebView2)
+const ICON_MAX = '<svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><rect x="0.8" y="0.8" width="8.4" height="8.4" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>';
+const ICON_RESTORE = '<svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M3.2 1h5.8v5.8H3.2z M1 3.2h5.8v5.8H1z" fill="none" stroke="currentColor" stroke-width="1.1"/></svg>';
+const SB_W = 10; // #scrollbar width in px (must match app.css)
+// Tell the native shell which parts of the title bar must stay clickable (the actual
+// buttons/pills only — the rest of the bar drags the window) and the scrollbar width.
+function sendFrame() {
+  const top = $(".top");
+  if (!top) return;
+  const keep = $$(".top button, .top a, .top input, .top select, .top textarea, .top .pill, .top .tool, .top label")
+    .map((el) => { const r = el.getBoundingClientRect(); return [Math.max(0, r.left - 2), r.right + 2]; });
+  const doc = document.scrollingElement || document.documentElement;
+  const sbw = doc.scrollHeight > window.innerHeight + 4 ? SB_W : 0;
+  api("/api/window/frame", { drag_h: top.getBoundingClientRect().height, keep, sb_w: sbw });
+}
+
+// ------------------------------------------------------------------ custom scrollbar
+const sbEl = $("#scrollbar"), sbThumb = $("#scrollbar-thumb");
+function updateScrollbar() {
+  const doc = document.scrollingElement || document.documentElement;
+  const max = doc.scrollHeight - window.innerHeight;
+  const scrollable = max > 4;
+  document.body.classList.toggle("scrollable", scrollable);
+  if (!scrollable || !sbEl || !sbThumb) return;
+  const trackH = sbEl.clientHeight;
+  const thumbH = Math.max(40, trackH * (window.innerHeight / doc.scrollHeight));
+  const top = (doc.scrollTop / max) * (trackH - thumbH);
+  sbThumb.style.height = thumbH + "px";
+  sbThumb.style.transform = `translateY(${top}px)`;
+}
+if (sbThumb) {
+  let drag = null;
+  sbThumb.addEventListener("mousedown", (e) => { drag = { y: e.clientY, top: window.scrollY }; e.preventDefault(); e.stopPropagation(); });
+  window.addEventListener("mousemove", (e) => {
+    if (!drag || !sbEl) return;
+    const doc = document.scrollingElement || document.documentElement;
+    const max = doc.scrollHeight - window.innerHeight;
+    const trackH = sbEl.clientHeight, thumbH = sbThumb.offsetHeight;
+    window.scrollTo(0, drag.top + (e.clientY - drag.y) / Math.max(1, trackH - thumbH) * max);
+  });
+  window.addEventListener("mouseup", () => { drag = null; });
+  sbEl.addEventListener("mousedown", (e) => {  // click track to page up/down
+    if (e.target !== sbEl) return;
+    const r = sbThumb.getBoundingClientRect(), page = window.innerHeight * 0.9;
+    if (e.clientY < r.top) window.scrollBy(0, -page); else if (e.clientY > r.bottom) window.scrollBy(0, page);
+  });
+}
+window.addEventListener("scroll", updateScrollbar, { passive: true });
+window.addEventListener("resize", () => { updateScrollbar(); if (document.body.classList.contains("wv2")) sendFrame(); });
+
 function toast(text, kind = "") {
   const t = tpl(`<div class="toast ${kind}"></div>`); t.textContent = text; $("#toasts").appendChild(t);
   setTimeout(() => { t.classList.add("closing"); setTimeout(() => t.remove(), 240); }, kind === "bad" ? 9000 : 5000);
@@ -76,10 +126,20 @@ async function poll() {
     const r = await fetch(`/api/state?t=${TOKEN}`, { headers: { "X-Token": TOKEN } });
     if (!r.ok) throw new Error(r.status);
     S = await r.json();
+    const w = S.win || {};
+    document.body.classList.toggle("wv2", w.shell === "webview2");
+    if (w.shell === "webview2") {
+      const b = $("#win-max");
+      if (b) { b.innerHTML = w.maximized ? ICON_RESTORE : ICON_MAX; b.title = w.maximized ? "Restore" : "Maximize"; b.setAttribute("aria-label", b.title); }
+      if (!ui.frameSent) { ui.frameSent = true; sendFrame(); }
+      updateScrollbar();
+    }
     if (offline) { offline = false; $("#banner").classList.add("hidden"); }
     if (lastRev === -1 || S.rev !== lastRev) {
       lastRev = S.rev;
       try { render(); } catch (e) { console.error("render failed:", e); if (!ui.renderErr) { ui.renderErr = true; toast("Display error: " + (e && e.message), "bad"); } }
+      if (w.shell === "webview2") sendFrame();   // keep-zones move as tools/stepper render
+      updateScrollbar();
     }
   } catch (e) {
     if (!offline && !ui.offlineMode) { offline = true; showBanner("Sermon-Snip has stopped (or the connection was lost). Re-run it to continue."); }
@@ -1064,6 +1124,9 @@ const actions = {
   "gpu-check": () => api("/api/gpu/check"),
   dismiss: () => { ui.dismissedError = S.job.error; $("#banner").classList.add("hidden"); },
   quit: async () => { await api("/api/quit"); document.body.innerHTML = '<div style="padding:80px;text-align:center;font:18px system-ui;color:#e8eef9">Sermon-Snip has stopped. You can close this window.</div>'; offline = true; },
+  "win-min": () => api("/api/window/minimize"),
+  "win-max": () => api("/api/window/toggle_maximize"),
+  "win-close": () => api("/api/window/close"),
 };
 
 document.addEventListener("click", (e) => {

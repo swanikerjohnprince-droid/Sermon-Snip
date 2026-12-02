@@ -24,7 +24,7 @@ const DEADBAND_RATIO = 0.25;     // deadband is 25% of crop width/height
 const SMOOTH_ALPHA = 0.35;       // EMA smoothing for crop centre movement
 const MAX_CLASS_SCORE = 0.30;    // minimum confidence to accept a detection
 const PERSON_CLASS = 0;          // COCO person class
-const SCENE_THRESHOLD = 0.35;    // normalized frame-diff threshold for scene change
+const SCENE_THRESHOLD = 12.0;    // mean abs diff of the 16x16 gray thumbnail (0-255 scale) that counts as a cut
 const THUMBNAIL_SIZE = 16;       // thumbnail size for scene-change comparison
 const TEXT_EDGE_THRESHOLD = 0.12;    // edge density threshold for text frame detection
 const TEXT_CONTRAST_THRESHOLD = 0.5; // contrast threshold for text frame detection
@@ -67,92 +67,42 @@ async function loadModel(token) {
 // ------------------------------------------------------------------ inference helpers
 
 function _parseDetections(outputs, inputW, inputH) {
-  /* Parse raw ONNX outputs into a list of {cx, cy, score, label} in source coords. */
+  /* Parse D-FINE nano COCO ONNX outputs into detections in 0..inputW/H pixel space.
+   *
+   * Verified model I/O (onnx-community/dfine-nano-coco-ONNX):
+   *   input  "pixel_values" [1,3,640,640] float RGB 0..1
+   *   output "logits"       [1,N,80] raw logits (softmax needed)
+   *   output "pred_boxes"   [1,N,4]  normalized cx, cy, w, h
+   */
   const detections = [];
   const keys = Object.keys(outputs);
-
-  if (typeof console !== "undefined" && console.log) {
-    console.log("[onnx-tracker] model outputs:", keys.map(k => `${k}: [${(outputs[k] && outputs[k].dims) || "?"}]`));
+  const logitsT = outputs[keys.find((k) => /logits/i.test(k))];
+  const boxesT = outputs[keys.find((k) => /pred_boxes|box/i.test(k))];
+  if (!logitsT || !boxesT) {
+    console.log("[onnx-tracker] unexpected model outputs:", keys);
+    return detections;
   }
-
-  // Case 1: a single fused tensor [1, N, 6+] -> [x1, y1, x2, y2, score, label]
-  for (const k of keys) {
-    const t = outputs[k];
-    if (!t || !(t.data instanceof Float32Array)) continue;
-    const dims = t.dims || [];
-    if (dims.length === 3 && dims[2] >= 6) {
-      const data = t.data;
-      const N = dims[1];
-      const stride = dims[2];
-      for (let i = 0; i < N; i++) {
-        const off = i * stride;
-        const score = data[off + 4];
-        if (score < MAX_CLASS_SCORE) continue;
-        detections.push({
-          cx: ((data[off] + data[off + 2]) / 2) * inputW,
-          cy: ((data[off + 1] + data[off + 3]) / 2) * inputH,
-          score,
-          label: data[off + 5],
-        });
-      }
-      console.log(`[onnx-tracker] Case 1 (fused): ${detections.length} detections`);
-      return detections;
+  const N = logitsT.dims[1], C = logitsT.dims[2];
+  const ld = logitsT.data, bd = boxesT.data;
+  for (let i = 0; i < N; i++) {
+    let maxL = -Infinity, label = 0, sum = 0;
+    for (let c = 0; c < C; c++) {
+      const v = ld[i * C + c];
+      if (v > maxL) { maxL = v; label = c; }
     }
+    for (let c = 0; c < C; c++) sum += Math.exp(ld[i * C + c] - maxL);
+    const score = 1 / sum;  // softmax probability of the argmax class
+    if (score < MAX_CLASS_SCORE) continue;
+    detections.push({
+      cx: bd[i * 4] * inputW,
+      cy: bd[i * 4 + 1] * inputH,
+      w: bd[i * 4 + 2] * inputW,
+      h: bd[i * 4 + 3] * inputH,
+      score,
+      label,
+    });
   }
-
-  // Case 2: separate outputs for boxes / scores / labels
-  let boxes = null, scores = null, labels = null;
-  for (const k of keys) {
-    const t = outputs[k];
-    if (!t || !(t.data instanceof Float32Array)) continue;
-    const dims = t.dims || [];
-    const lowerK = String(k).toLowerCase();
-    const isScoreName = /score|conf|prob/.test(lowerK);
-    const isLabelName = /label|class/.test(lowerK);
-    const isBoxName = /box/.test(lowerK);
-
-    if (dims.length === 3 && dims[2] === 4 && (!boxes || isBoxName)) {
-      boxes = t.data;
-    } else if ((dims.length === 2 && dims[1] === 1) || dims.length === 1 || (dims.length === 2 && dims[0] === 1 && dims[1] > 1)) {
-      // scores: [N], [N,1], [1,N] — prefer name match, else first unassigned
-      if (!scores || isScoreName) scores = t.data;
-    } else if (dims.length === 2 && dims[1] === 1 || dims.length === 1 || (dims.length === 2 && dims[0] === 1 && dims[1] > 1)) {
-      // labels: [N], [N,1], [1,N] — prefer name match, else first unassigned
-      if (!labels || isLabelName) labels = t.data;
-    } else if (dims.length === 3 && dims[0] === 1 && dims[2] > 1 && dims[2] !== 4 && !scores) {
-      // [1, N, C] class probabilities — take max over classes, argmax for labels
-      const data = t.data;
-      const N = dims[1], C = dims[2];
-      scores = new Float32Array(N);
-      labels = new Float32Array(N);
-      for (let i = 0; i < N; i++) {
-        let maxScore = -Infinity, maxLabel = 0;
-        for (let c = 0; c < C; c++) {
-          const v = data[i * C + c];
-          if (v > maxScore) { maxScore = v; maxLabel = c; }
-        }
-        scores[i] = maxScore;
-        labels[i] = maxLabel;
-      }
-    }
-  }
-
-  if (boxes && scores) {
-    const N = scores.length;
-    const stride = boxes.length / N;
-    for (let i = 0; i < N; i++) {
-      const off = i * stride;
-      const score = scores[i];
-      if (score < MAX_CLASS_SCORE) continue;
-      detections.push({
-        cx: ((boxes[off] + boxes[off + 2]) / 2) * inputW,
-        cy: ((boxes[off + 1] + boxes[off + 3]) / 2) * inputH,
-        score,
-        label: labels ? labels[i] : -1,
-      });
-    }
-  }
-  console.log(`[onnx-tracker] Case 2 (separate): ${detections.length} detections`);
+  console.log(`[onnx-tracker] parsed ${detections.length} detections (of ${N} queries)`);
   return detections;
 }
 
@@ -336,12 +286,12 @@ const onnxTracker = {
       const thumb = computeThumbnail(imgData);
       if (prevThumbnail) {
         const diff = thumbnailDiff(prevThumbnail, thumb);
-        if (diff > SCENE_THRESHOLD) {
-          const ct = video.currentTime;
-          sceneChanges.push(ct);
-          tracker.cx = iw / 2;
-          tracker.cy = ih / 2;
-          console.log(`[onnx-tracker] scene change at ${ct.toFixed(2)}s (diff=${diff.toFixed(3)})`);
+        const ct = video.currentTime;
+        if (diff > SCENE_THRESHOLD && (sceneChanges.length === 0 || ct - start - sceneChanges[sceneChanges.length - 1] > 0.4)) {
+          sceneChanges.push(ct - start);  // clip-relative, matching the frames' t
+          // Do NOT reset the crop to centre here: the server re-acquires the
+          // subject in the new shot and smooths the glide across the cut.
+          console.log(`[onnx-tracker] scene change at ${(ct - start).toFixed(2)}s (diff=${diff.toFixed(1)})`);
         }
       }
       prevThumbnail = thumb;
@@ -365,27 +315,28 @@ const onnxTracker = {
         data[2 * 640 * 640 + i] = imgData.data[i * 4 + 2] / 255;
       }
 
-      const outputs = await session.run({ images: inputTensor });
+      const outputs = await session.run({ [session.inputNames[0]]: inputTensor });
       const detections = _parseDetections(outputs, 640, 640);
       const people = detections.filter((d) => d.label === PERSON_CLASS);
       if (detections.length) framesWithAny++;
       if (people.length) framesWithPerson++;
       console.log(`[onnx-tracker] detect: ${detections.length} total, ${people.length} people, best score: ${detections.length ? Math.max(...detections.map(d => d.score)).toFixed(3) : "none"}`);
 
-      // Map detection coords from 640x640 letterbox back to source coords.
-      // d.cx/d.cy are already in 0-640 pixel space (from _parseDetections with inputW=inputH=640).
+      // Map detection coords from the 640x640 letterbox back to source coords,
+      // then pick the single subject to follow (person preferred, nearest to crop).
       const s = Math.min(640 / iw, 640 / ih);
       const sw2 = iw * s, sh2 = ih * s;
       const ox = (640 - sw2) / 2, oy = (640 - sh2) / 2;
-      return detections.map((d) => ({
+      const mapped = detections.map((d) => ({
         cx: ((d.cx - ox) / sw2) * iw,
         cy: ((d.cy - oy) / sh2) * ih,
         score: d.score,
         label: d.label,
       }));
+      return _pickSubject(mapped, tracker.cx, tracker.cy, iw, ih);
     };
 
-    console.log(`[onnx-tracker] track: ${start}s→${end}s (${duration.toFixed(1)}s), crop ${cw}x${ch} of ${iw}x${ih}`);
+    console.log(`[onnx-tracker] track: ${start}s→${end}s (${(end - start).toFixed(1)}s), crop ${cw}x${ch} of ${iw}x${ih}`);
     video.currentTime = start;
     await new Promise((res) => { video.onseeked = res; video.onerror = res; });
 

@@ -347,13 +347,14 @@ def _has_audio(path):
 
 
 def render_video_range(pieces, out_path, size=None, fps=None, crf=20, preset="veryfast", audio=True,
-                       vertical_center=False, audio_pieces=None, cancel=None):
+                       vertical_center=False, audio_pieces=None, cancel=None, encoder="libx264"):
     """Render timeline pieces to one MP4.
 
     pieces:        from video_pieces(); several pieces are joined, gaps become black + silence.
     size:          (w, h) to fit into (letterboxed); default = the first piece's size.
     vertical_center: crop the centre to 9:16 at 1080x1920 (fallback when verthor is unavailable).
     audio_pieces:  {track: pieces} from audio_pieces_by_track(); if given, THAT mix replaces the video's own audio.
+    encoder:       video encoder ("libx264" default; "h264_nvenc" uses its own rate-control args).
     """
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -416,7 +417,10 @@ def render_video_range(pieces, out_path, size=None, fps=None, crf=20, preset="ve
         cmd += a_cmd
         graph += ";" + a_graph
         maps += ["-map", "[amix]"]
-    cmd += ["-filter_complex", graph] + maps + ["-c:v", "libx264", "-preset", preset, "-crf", str(crf), "-pix_fmt", "yuv420p"]
+    if encoder in ("libx264", "libx265"):
+        cmd += ["-filter_complex", graph] + maps + ["-c:v", encoder, "-preset", preset, "-crf", str(crf), "-pix_fmt", "yuv420p"]
+    else:
+        cmd += ["-filter_complex", graph] + maps + ["-c:v", encoder, "-pix_fmt", "yuv420p"]
     if use_own_audio or audio_pieces:
         cmd += ["-c:a", "aac", "-b:a", "160k"]
     cmd += ["-t", f"{total:.3f}", "-movflags", "+faststart", str(out_path)]
